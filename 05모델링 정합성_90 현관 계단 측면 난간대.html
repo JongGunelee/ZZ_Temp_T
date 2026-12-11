@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
   <link rel="icon" href="data:," />
   <title>스테인리스 원형 난간대 파라메트릭 3D & 4D BIM 시뮬레이터 (한국 건설기준 적용)</title>
   <!-- Tailwind CSS 3.4.17: compiled locally; no runtime CDN dependency. -->
@@ -11104,7 +11107,13 @@ body.is-3d-moving #btnExpand4dHandle {
     renderer.shadowMap.type = THREE.BasicShadowMap; // 정면 주광의 선명한 그림자: 필터 샘플과 셰이더 부팅 비용 축소
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = false;
-    renderer.outputColorSpace = THREE.LinearSRGBColorSpace; // 발코니 참조의 출력 파이프라인과 동일
+    // 정상 표시가 확인된 백업본과 동일한 선형 출력 파이프라인을 사용한다.
+    // 이 파일은 ColorManagement=false와 수동 선형 색상 보정을 함께 사용한다.
+    if ('outputColorSpace' in renderer && THREE.LinearSRGBColorSpace) {
+      renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+    } else if ('outputEncoding' in renderer && THREE.LinearEncoding) {
+      renderer.outputEncoding = THREE.LinearEncoding;
+    }
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
 
@@ -11931,11 +11940,15 @@ body.is-3d-moving #btnExpand4dHandle {
       const {daylightExposure,daylightSun,daylightFill,daylightSky} = state.daylight;
       const fill = daylightFill / 100;
       const sun = daylightSun / 100;
+      // 정상 표시가 확인된 백업본과 동일한 노출 범위를 유지한다.
       renderer.toneMappingExposure = outdoor ? 1.36 * daylightExposure / 100 : 1.15;
+      // 옥외광 OFF는 현관 야간 모드이지만, 전체 건물 외벽이 검정으로 소실되면
+      // 모델 형상·재질 확인이 불가능하므로 최소 환경광을 유지한다.
       ambientLight.intensity = outdoor ? .57 * fill : .13;
       hemiLight.intensity = outdoor ? 2.28 * fill : .44;
       hemiLight.color.setHex(outdoor ? 0xeef7ff : 0xe5f1fc);
       hemiLight.groundColor.setHex(outdoor ? 0x98a1a7 : 0x5a6675);
+      // 옥외광 OFF에서는 태양광은 끄되, 형상 식별용 저강도 방향성 보조광을 유지한다.
       dirLight.intensity = outdoor ? 2.85 * sun : 2.40;
       daylightDome.visible = outdoor;
       daylightSkyColor.copy(paleSky).lerp(blueSky,daylightSky / 100);
@@ -13529,30 +13542,59 @@ body.is-3d-moving #btnExpand4dHandle {
       const rightChamferEndZ = rightWingFrontZ - 0.88;
       const rightFarEndX = rightChamferEndX + 1.15;
       const facadeRight = rightFarEndX;
-      // 출입문 우측 ~ 우측 돌출벽 사이 후면 주벽체 (상부 2층까지 연속)
-      piece('facade-right-core', rightWingStartX - rightDoor + 0.08, facadeTop, 0.32, (rightDoor + rightWingStartX + 0.08) / 2, facadeTop / 2, backZ);
-      for (let y = stoneCourseH; y < facadeTop; y += stoneCourseH) {
+      // 출입문 우측 ~ 우측 돌출벽 사이 후면 주벽체 (주현관 평지붕 슬래브 하단 pillarH+0.78까지만 마감하여 상부 커튼월 매입부 간섭 0% 제거)
+      const rightCoreTopY = Math.min(facadeTop, pillarH + 0.78);
+      piece('facade-right-core', rightWingStartX - rightDoor + 0.08, rightCoreTopY, 0.32, (rightDoor + rightWingStartX + 0.08) / 2, rightCoreTopY / 2, backZ);
+      for (let y = stoneCourseH; y < rightCoreTopY; y += stoneCourseH) {
         piece('facade-joint', rightWingStartX - rightDoor, 0.004, 0.002, (rightDoor + rightWingStartX) / 2, y, frontFace + 0.002, jointMat);
       }
 
-      // 팔각 모따기 대형 우측 화강석 외벽 본체 (ExtrudeGeometry 단일 매스로 평면·모따기면·우측 후퇴부 완벽 연결)
+      // 팔각 모따기 대형 우측 화강석 외벽 본체:
+      // (a) 하부(0 ~ pillarH) 계단·경사로 일체형 1층 기단 + (b) 상부(pillarH ~ facadeTop) 좌·우 양측 모따기 계단실 타워 석재 기단
+      // (c) 우측 끝(rightChamferEndX ~ rightFarEndX)은 1층 부속동 높이(pillarH+0.24)까지만 마감하여 상부 지붕 위 돌출 0% 제거
+      const towerLeftChamferX = rightWingStartX + 0.52;
+      const towerLeftChamferZ = rightWingFrontZ - 0.52;
+      const towerPlan = new THREE.Shape();
+      towerPlan.moveTo(rightWingStartX, -(backZ - 0.18));
+      towerPlan.lineTo(rightWingStartX, -towerLeftChamferZ);
+      towerPlan.lineTo(towerLeftChamferX, -rightWingFrontZ);
+      towerPlan.lineTo(rightFlatEndX, -rightWingFrontZ);
+      towerPlan.lineTo(rightChamferEndX, -rightChamferEndZ);
+      towerPlan.lineTo(rightChamferEndX, -(backZ - 0.18));
+      towerPlan.closePath();
+
       const rightWingPlan = new THREE.Shape();
       // Shape (x, y) -> rotateX(-PI/2) => world (x, +extrudeY, -y) 이므로 y = -worldZ
       rightWingPlan.moveTo(rightWingStartX, -(backZ - 0.18));
       rightWingPlan.lineTo(rightWingStartX, -rightWingFrontZ);
       rightWingPlan.lineTo(rightFlatEndX, -rightWingFrontZ);
       rightWingPlan.lineTo(rightChamferEndX, -rightChamferEndZ);
-      rightWingPlan.lineTo(rightFarEndX, -rightChamferEndZ);
-      rightWingPlan.lineTo(rightFarEndX, -(backZ - 0.18));
+      rightWingPlan.lineTo(rightChamferEndX, -(backZ - 0.18));
       rightWingPlan.closePath();
-      const rightWingGeo = new THREE.ExtrudeGeometry(rightWingPlan, { depth: facadeTop, bevelEnabled: false });
-      rightWingGeo.rotateX(-Math.PI / 2);
-      rightWingGeo.computeVertexNormals();
-      stoneWorldUV(rightWingGeo);
-      const rightWingMesh = new THREE.Mesh(rightWingGeo, materials.exteriorStone);
+
+      const rightWingLowGeo = new THREE.ExtrudeGeometry(rightWingPlan, { depth: pillarH, bevelEnabled: false });
+      rightWingLowGeo.rotateX(-Math.PI / 2);
+      rightWingLowGeo.computeVertexNormals();
+      stoneWorldUV(rightWingLowGeo);
+      const rightWingMesh = new THREE.Mesh(rightWingLowGeo, materials.exteriorStone);
       rightWingMesh.name = 'facade-right';
       rightWingMesh.castShadow = rightWingMesh.receiveShadow = true;
       envGroup.add(rightWingMesh);
+
+      const rightTowerBaseGeo = new THREE.ExtrudeGeometry(towerPlan, { depth: facadeTop - pillarH, bevelEnabled: false });
+      rightTowerBaseGeo.rotateX(-Math.PI / 2);
+      rightTowerBaseGeo.translate(0, pillarH, 0);
+      rightTowerBaseGeo.computeVertexNormals();
+      stoneWorldUV(rightTowerBaseGeo);
+      const rightTowerBaseMesh = new THREE.Mesh(rightTowerBaseGeo, materials.exteriorStone);
+      rightTowerBaseMesh.name = 'facade-right-tower-stone';
+      rightTowerBaseMesh.castShadow = rightTowerBaseMesh.receiveShadow = true;
+      envGroup.add(rightTowerBaseMesh);
+
+      // 우측 끝 1층 전용 연결부 (rightChamferEndX -> rightFarEndX, 높이 pillarH + 0.24)
+      const far1FExtH = pillarH + 0.24;
+      const far1FExtD = rightChamferEndZ - (backZ - 0.18);
+      piece('facade-far-right-1f', rightFarEndX - rightChamferEndX, far1FExtH, far1FExtD, (rightChamferEndX + rightFarEndX) * 0.5, far1FExtH * 0.5, (rightChamferEndZ + backZ - 0.18) * 0.5);
 
       // 우측 평면·모따기면·우측 후퇴부 수평/수직 석재 줄눈 정밀 래핑
       const chamferDx = rightChamferEndX - rightFlatEndX;
@@ -13567,8 +13609,9 @@ body.is-3d-moving #btnExpand4dHandle {
       const rightFacadeJointYs = [...returnWallJointYs, 3.22, 3.84, 4.46];
       for (const y of rightFacadeJointYs) {
         if (y >= facadeTop - 0.03) continue;
+        const flatStartX = y > pillarH + 0.02 ? towerLeftChamferX : rightWingStartX;
         // 평면 정면 줄눈 (사선 반환벽 0.96·1.53·2.10·2.60m와 코너에서 100% 연속 일치)
-        piece('facade-right-joint-h', rightFlatEndX - rightWingStartX, 0.005, 0.003, (rightWingStartX + rightFlatEndX) / 2, y, rightWingFrontZ + 0.003, jointMat);
+        piece('facade-right-joint-h', rightFlatEndX - flatStartX, 0.005, 0.003, (flatStartX + rightFlatEndX) / 2, y, rightWingFrontZ + 0.003, jointMat);
         // 모따기 사선면 줄눈
         const cj = new THREE.Mesh(new THREE.BoxGeometry(chamferLen, 0.005, 0.003), jointMat);
         cj.name = 'facade-chamfer-joint-h';
@@ -13576,8 +13619,10 @@ body.is-3d-moving #btnExpand4dHandle {
         cj.rotation.y = chamferAngle;
         cj.castShadow = cj.receiveShadow = true;
         envGroup.add(cj);
-        // 우측 끝 후퇴부 줄눈
-        piece('facade-far-right-joint-h', rightFarEndX - rightChamferEndX, 0.005, 0.003, (rightChamferEndX + rightFarEndX) / 2, y, rightChamferEndZ + 0.003, jointMat);
+        // 우측 끝 1층 부속동 후퇴부 줄눈 (1층 처마 높이까지만 적용)
+        if (y < far1FExtH - 0.03) {
+          piece('facade-far-right-joint-h', rightFarEndX - rightChamferEndX, 0.005, 0.003, (rightChamferEndX + rightFarEndX) / 2, y, rightChamferEndZ + 0.003, jointMat);
+        }
       }
       for (const vx of [rightWingStartX + 1.08, rightWingStartX + 2.18]) {
         piece('facade-right-joint-v', 0.005, facadeTop, 0.003, vx, facadeTop / 2, rightWingFrontZ + 0.003, jointMat);
@@ -13629,7 +13674,8 @@ body.is-3d-moving #btnExpand4dHandle {
       piece('left-wall-plinth-cap', leftMainOuterX - facadeLeft, 0.018, 0.23, (facadeLeft + leftMainOuterX) / 2, 0.482, leftWallFrontZ + 0.112, materials.apronConcrete);
       // 띠방 상단 우측 소형 검정 직사각 박스 (실사 image_312428 디테일)
       piece('left-plinth-utility-box', 0.22, 0.085, 0.14, leftMainOuterX - 0.48, 0.48 + 0.042, leftWallFrontZ + 0.12, innerMat);
-      piece('facade-door-head', doorWidth, facadeTop - doorBase - doorHeight, 0.32, doorCenter, (facadeTop + doorBase + doorHeight) / 2, backZ);
+      const doorHeadTopY = Math.min(facadeTop, pillarH + 0.78);
+      piece('facade-door-head', doorWidth, doorHeadTopY - doorBase - doorHeight, 0.32, doorCenter, (doorHeadTopY + doorBase + doorHeight) / 2, backZ);
 
       // 3분할 매입형 화이트 슬라이딩 창호 (외부 창틀 + 3개 슬라이딩 섀시 프레임 + 강화유리 — 실사 사진 4·5)
       const winPlaneZ = frontFace + 0.05;
@@ -15116,7 +15162,7 @@ body.is-3d-moving #btnExpand4dHandle {
       // [건물 전체 3D 건축 확장 모델링 — 3동 기숙사 5층 + 남서측 4층동 + 서측 1층 부속동]
       // - 기준 앵커: 기존 주현관(Grid 6~7, 북측면 +Z) 좌표·재질·색상 100% 보존 및 무접합 연장
       // - 도면 실측 기준: 동서 전장 57.30m (Grid 1~16: 14×3.90 + 2.70), 남북 깊이 23.70m (주동 16.50m + 남서 4층동 7.20m)
-      // - 층고 기준: 기존 1F 화강석(2.98m) 및 2F 창호(Y=4.12m)에서 3.60m(2~4F)·3.30m(5F)·3.30m(박공지붕) 연속 확장
+      // - 층고 기준: 기존 현관 기준점은 유지하고, 도면 실측 연속값 3.60m(2~5F)·3.30m(처마~용마루)를 적용
       // =====================================================================
       {
         const lightGreyMat = new THREE.MeshStandardMaterial({ color: 0xd6dadf, roughness: 0.85, metalness: 0.02 });
@@ -15141,16 +15187,18 @@ body.is-3d-moving #btnExpand4dHandle {
         const southWingZ = southMainZ - 7.20;             // Grid F 남서측 4층동 남측 외벽선 (총 깊이 23.70m)
         const swWingStartX = rightWingStartX - 1.50;      // 남서측 4층동 동측 경계 (Grid 6~7 부근)
 
-        // 수직 층고 좌표 (기존 leftWallLowerTop=2.98m, 2F 창호중심=4.12m 완벽 연속)
-        const y1FTop = leftWallLowerTop;                  // 2.98m (1F 화강석 상단)
-        const yCopingTop = y1FTop + 0.09;                 // 3.07m (두겁 상단)
-        const y2FTop = 6.67;                              // 3F 바닥선 (3.07 + 3.60)
-        const y3FTop = 10.27;                             // 4F 바닥선 (+3.60)
-        const y4FTop = 13.87;                             // 5F 바닥선 (+3.60)
-        const yEave = 17.17;                              // 주동 지붕 처마선 (+3.30)
-        const yRidge = 20.47;                             // 주동 용마루선 (+3.30)
-        const floorWinYs = [4.12, 7.72, 11.32, 14.92];    // 2F, 3F, 4F, 5F 창호 중심 높이
-        const swEaveY = y4FTop;                           // 남서측 4층동 처마 (13.87m)
+        // 수직 층고 좌표
+        // - y1FTop은 기존 현관/기단 모델과 접합되는 기준면이므로 절대 위치를 보존한다.
+        // - 도면의 층간 치수(3,600mm)와 처마~용마루 치수(3,300mm)는 누적 오차가 없도록 식으로 연결한다.
+        const y1FTop = leftWallLowerTop;                  // 기존 현관 기준면(2.98m)
+        const yCopingTop = y1FTop + 0.09;                 // 상부 기단 두겁 상단
+        const y2FTop = yCopingTop + 3.60;                 // 도면 3F 바닥선
+        const y3FTop = y2FTop + 3.60;                      // 도면 4F 바닥선
+        const y4FTop = y3FTop + 3.60;                      // 도면 5F 바닥선
+        const yEave = y4FTop + 3.30;                       // 도면 주동 처마선
+        const yRidge = yEave + 3.30;                       // 도면 주동 용마루선
+        const floorWinYs = [y1FTop + 1.14, y2FTop + 1.14, y3FTop + 1.14, y4FTop + 1.14];
+        const swEaveY = y4FTop;                            // 남서측 4층동 처마
         const swRidgeY = swEaveY + 2.25;                  // 남서측 4층동 용마루 (16.12m)
 
         // 보조 지오메트리 헬퍼 (창호, 박공벽, 경사지붕)
@@ -15178,6 +15226,60 @@ body.is-3d-moving #btnExpand4dHandle {
           for (let i = 0; i <= panes; i++) {
             const mz = cz - w / 2 + (w / panes) * i;
             piece(prefix + '-mul', 0.08, h, 0.045, xFrame, cy, mz, winFrameMat);
+          }
+        };
+
+        // 사진에서 확인되는 중앙 발코니: 직선 후면 + 반원에 가까운 전면 곡면 슬래브와 백색 수직 난간.
+        // Shape의 local +Y는 rotateX(-PI/2) 후 world -Z가 되므로, 전면(+Z)은 음수 좌표로 작성한다.
+        const addPhotoBalcony = (prefix, cx, slabTopY, wallZ, width = 2.55, depth = 0.95, railH = 0.92) => {
+          const shape = new THREE.Shape();
+          const halfW = width * 0.5;
+          shape.moveTo(-halfW, 0);
+          shape.lineTo(halfW, 0);
+          shape.quadraticCurveTo(halfW + depth * 0.10, -depth * 0.42, halfW * 0.68, -depth * 0.82);
+          shape.quadraticCurveTo(0, -depth, -halfW * 0.68, -depth * 0.82);
+          shape.quadraticCurveTo(-halfW - depth * 0.10, -depth * 0.42, -halfW, 0);
+          shape.closePath();
+          const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.14, bevelEnabled: false });
+          geo.rotateX(-Math.PI / 2);
+          geo.translate(cx, slabTopY - 0.14, wallZ + 0.035);
+          geo.computeVertexNormals();
+          const slab = new THREE.Mesh(geo, lightGreyMat);
+          slab.name = prefix + '-slab-rounded';
+          slab.castShadow = slab.receiveShadow = true;
+          slab.userData.doNotMerge = true;
+          envGroup.add(slab);
+
+          const railZ = wallZ + 0.08;
+          const railY = slabTopY + railH;
+          const arcPts = [];
+          const postCount = 11;
+          for (let i = 0; i < postCount; i++) {
+            const t = Math.PI - (Math.PI * i) / (postCount - 1);
+            const px = cx + halfW * Math.cos(t);
+            const pz = railZ + depth * Math.sin(t);
+            arcPts.push(new THREE.Vector3(px, railY, pz));
+            const post = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, railH, 10), steelMat);
+            post.name = prefix + '-rail-post-' + i;
+            post.position.set(px, slabTopY + railH * 0.5, pz);
+            post.castShadow = post.receiveShadow = true;
+            post.userData.doNotMerge = true;
+            envGroup.add(post);
+          }
+          // 벽체 접합부의 짧은 직선 난간까지 포함해 사진의 연속된 상부 난간을 재현한다.
+          const railCurve = new THREE.CatmullRomCurve3(arcPts);
+          const rail = new THREE.Mesh(new THREE.TubeGeometry(railCurve, 24, 0.026, 8, false), steelMat);
+          rail.name = prefix + '-rail-top-rounded';
+          rail.castShadow = rail.receiveShadow = true;
+          rail.userData.doNotMerge = true;
+          envGroup.add(rail);
+          for (const px of [cx - halfW * 0.72, cx, cx + halfW * 0.72]) {
+            const post = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, railH, 10), steelMat);
+            post.name = prefix + '-rail-post-back';
+            post.position.set(px, slabTopY + railH * 0.5, railZ);
+            post.castShadow = post.receiveShadow = true;
+            post.userData.doNotMerge = true;
+            envGroup.add(post);
           }
         };
 
@@ -15857,8 +15959,8 @@ body.is-3d-moving #btnExpand4dHandle {
             envGroup.add(gMesh);
           }
           for (const bandY of [y2FTop - 0.15, y3FTop - 0.15, y4FTop - 0.15]) {
-            piece('bldg-n-corner-band-f', cUpperW + 0.02, 0.42, 0.025, cUpperCx, bandY, cUpperFrontZ + 0.012, lightGreyMat);
-            piece('bldg-n-corner-band-ret', 0.025, 0.42, retUpperD + 0.02, grid15X - 0.012, bandY, retUpperCz, lightGreyMat);
+            piece('bldg-n-corner-band-f', cUpperW + 0.02, 0.42, 0.025, cUpperCx, bandY, cUpperFrontZ + 0.012, midGreyMat);
+            piece('bldg-n-corner-band-ret', 0.025, 0.42, retUpperD + 0.02, grid15X - 0.012, bandY, retUpperCz, midGreyMat);
           }
         }
         // 기존 upper-white-cladding 상단(5.15m) ~ 3층 바닥(6.67m) 연속 채움 (facadeLeft -> leftDoor)
@@ -15871,7 +15973,7 @@ body.is-3d-moving #btnExpand4dHandle {
 
         // 북측 동측 주익 수평 라이트그레이 띠장 (투시도 01 / 북측면도 03 정합, grid15X -> leftDoor)
         for (const bandY of [y2FTop - 0.15, y3FTop - 0.15, y4FTop - 0.15]) {
-          piece('bldg-n-east-band', leftDoor - grid15X, 0.42, 0.025, (grid15X + leftDoor) * 0.5, bandY, northOuterZ + 0.012, lightGreyMat);
+          piece('bldg-n-east-band', leftDoor - grid15X, 0.42, 0.025, (grid15X + leftDoor) * 0.5, bandY, northOuterZ + 0.012, midGreyMat);
         }
         // 8개 베이 2~5층 쌍창 (Grid 7 -> Grid 15, 각 3.90m 간격)
         const eastBayCenters = [];
@@ -15907,9 +16009,10 @@ body.is-3d-moving #btnExpand4dHandle {
         // 3) 중앙 주현관 지붕 상단 외벽 마감 구조 + 매입형 파란 커튼월 + STS304 유광 우수관 (실사 image_319804·319847 정밀 재구현)
         // ===================================================================
         {
-          // 주의: 내부 코어(coreFrontZ = northWallZ - 0.18) 및 door-head(frontFace = northWallZ + 0.16) 전면에 배치하여 가림/누락 0% 보장
-          const cwZ = frontFace + 0.10;                    // 커튼월 유리 중심 Z (door-head 전면 +100mm, 내부 코어와 간섭 0%)
-          const returnFrontZ = leftWallFrontZ + 0.16;      // 좌측 리턴벽·상부 인방 전면 Z (커튼월 대비 +280mm 입체 매입 깊이 형성)
+          // 실사 image_754fc5·754ffd·75a219 다각도 정합: 주외벽(northOuterZ)에서 안쪽(-Z)으로 1.20m 깊이 매입 (시각 착시 배제·실측 모듈 정합)
+          const cwRecessDepth = 1.20;                      // 북측 2~5F 주외벽(northOuterZ) 기준 커튼월 실제 매입 깊이 1,200mm
+          const returnFrontZ = northOuterZ;                // 좌측 2~5F 주외벽 전면과 100% 플러시 정렬 (우수관 모서리 직결)
+          const cwZ = northOuterZ - cwRecessDepth;         // 커튼월 유리 중심 Z (주외벽 대비 -Z 1.20m 깊은 매입)
           const cwLeftX = leftDoor;                        // 좌측 화이트 외벽 모서리(꺾임선)
           const cwRightX = rightWingStartX + 0.04;         // 우측 돌출 계단실 타워 좌측면에 빈틈없이 밀착
           const cwW = cwRightX - cwLeftX;
@@ -15933,15 +16036,33 @@ body.is-3d-moving #btnExpand4dHandle {
             piece('bldg-cw-granite-joint', 0.006, baseH, 0.004, jx, (cwBaseBotY + cwBaseTopY) * 0.5, cwZ + 0.133, jointMat);
           }
 
-          // 3-2) 좌측 내측 꺾임 측면벽 (하부 화강석·암회색 두겁 + 상부 화이트 스터코 직각 리턴벽)
+          // 3-1b) 깊은 매입 구간 하부 평지붕 방수 슬래브 후면 연장 (실사 image_75a219: 지붕 슬래브가 커튼월 하부 화강석 벽체까지 연속)
+          {
+            const recDeckFrontZ = northWallZ + 0.20;
+            const recDeckBackZ = cwZ - 0.06;
+            const recDeckD = recDeckFrontZ - recDeckBackZ;
+            const recDeckMat = new THREE.MeshStandardMaterial({ color: 0x828990, roughness: 0.88, metalness: 0.04 });
+            recDeckMat.color.convertSRGBToLinear();
+            piece('bldg-cw-recess-deck', cwW + 0.08, 0.16, recDeckD, cwCx, deckTopYRef - 0.08, (recDeckFrontZ + recDeckBackZ) * 0.5, recDeckMat);
+          }
+
+          // 3-2) 좌측·우측 내측 꺾임 측면벽 (하부 화강석·암회색 두겁 + 상부 화이트 스터코 1.20m 깊이 직각 리턴벽)
           const returnD = Math.max(0.32, returnFrontZ - (cwZ - 0.08));
           const returnCz = returnFrontZ - returnD * 0.5;
           const retStoneTopY = 3.88;
           piece('bldg-cw-left-return-stone', 0.22, retStoneTopY - cwBaseBotY, returnD, cwLeftX - 0.11, (cwBaseBotY + retStoneTopY) * 0.5, returnCz);
           piece('bldg-cw-left-return-coping', 0.28, 0.08, returnD + 0.06, cwLeftX - 0.09, retStoneTopY + 0.04, returnCz + 0.02, steelMat);
           piece('bldg-cw-left-return-white', 0.24, yEave - retStoneTopY, returnD, cwLeftX - 0.12, (retStoneTopY + yEave) * 0.5, returnCz, creamMat);
+          // 우측 계단실 타워 내측 연장 리턴벽 (기존 타워 후면 coreFrontZ -> 커튼월 매입선 cwZ까지 빈틈 0% 연속 마감)
+          const rRetFrontZ = northWallZ - 0.14;
+          const rRetBackZ = cwZ - 0.08;
+          const rRetD = rRetFrontZ - rRetBackZ;
+          const rRetCz = (rRetFrontZ + rRetBackZ) * 0.5;
+          if (rRetD > 0.02) {
+            piece('bldg-cw-right-return-white', 0.24, yEave - cwBaseBotY, rRetD, rightWingStartX + 0.12, (cwBaseBotY + yEave) * 0.5, rRetCz, creamMat);
+          }
 
-          // 3-3) 최상부 처마 직하 화이트 인방 소핏(커튼월 상단 깊은 프레임 마감)
+          // 3-3) 최상부 처마 직하 깊은 화이트 인방 소핏(1.20m 매입 상단 천장 반자 마감)
           piece('bldg-cw-top-lintel', cwW + 0.08, cwTopLintelH, returnD + 0.04, cwCx, yEave - cwTopLintelH * 0.5, returnCz, creamMat);
 
           // 3-4) 커튼월 유리(첨부 image_3205a2 계단실 수직창 upperGlass와 색상·투명도 100% 통일) + 슬림 멀리온·트랜섬 바
@@ -16019,63 +16140,149 @@ body.is-3d-moving #btnExpand4dHandle {
         }
 
         // ===================================================================
-        // 4) 돌출 팔각 모따기 계단실 타워 상부 (Y = facadeTop 4.95m -> 16.55m) + 경사 기와지붕
+        // 4) 돌출 팔각 모따기 계단실 타워 상부 (Y = facadeTop 4.95m -> 처마 15.10m, 실사 image_76307f 1:1 정합)
         // ===================================================================
         {
-          const towerTopY = 16.55;
-          const towerUpperH = towerTopY - facadeTop;
-          // 기존 rightWingPlan과 100% 동일한 평면 폴리곤을 화이트 스터코(creamMat)로 수직 압출!
-          const towerGeo = new THREE.ExtrudeGeometry(rightWingPlan, { depth: towerUpperH, bevelEnabled: false });
+          const towerTopY = 15.10;         // 실사 image_771615·77161a: 본동 처마(17.17m)보다 낮게 형성된 타워 전면 처마 높이
+          const towerRoofBackY = 15.76;    // 현장 실사 기준 약 29° 편경사 지붕 후면 접합 높이 (백색 상부 헤더 밀착)
+          const roofZFront = rightWingFrontZ + 0.28;
+          const roofZBack = rightChamferEndZ - 0.03;
+          const roofSlope = (towerRoofBackY - towerTopY) / (roofZFront - roofZBack);
+          const getTowerRoofY = (wz) => towerTopY + (roofZFront - wz) * roofSlope;
+
+          // 양측 모따기(towerPlan) 기반 화이트 스터코 타워 본체 (상단 정점을 완만한 경사 지붕 하부에 맞춰 절삭)
+          const towerUpperH = towerRoofBackY - facadeTop;
+          const towerGeo = new THREE.ExtrudeGeometry(towerPlan, { depth: towerUpperH, bevelEnabled: false });
           towerGeo.rotateX(-Math.PI / 2);
           towerGeo.translate(0, facadeTop, 0);
+          {
+            const tPos = towerGeo.attributes.position;
+            for (let i = 0; i < tPos.count; i++) {
+              if (tPos.getY(i) > facadeTop + 0.5) {
+                const pz = tPos.getZ(i);
+                const roofCapY = Math.min(yEave, getTowerRoofY(pz) - 0.08);
+                tPos.setY(i, roofCapY);
+              }
+            }
+            tPos.needsUpdate = true;
+          }
           towerGeo.computeVertexNormals();
           const towerMesh = new THREE.Mesh(towerGeo, creamMat);
           towerMesh.name = 'bldg-stair-tower-upper';
           towerMesh.castShadow = towerMesh.receiveShadow = true;
           envGroup.add(towerMesh);
 
-          // 타워 하부 화강석-화이트 경계 수평 몰딩(두겁)
-          const towerBeltGeo = new THREE.ExtrudeGeometry(rightWingPlan, { depth: 0.12, bevelEnabled: false });
+          // 타워 지붕 상부 ~ 본동 처마(yEave=17.17m) 사이 후면 돌출 백색 헤더 벽체 (실사 image_76307f: 지붕 뒤로 본동 처마까지 이어지는 백색 헤더)
+          const hdrFrontZ = rightChamferEndZ;
+          const hdrBackZ = northWallZ - 0.18;
+          const hdrBotY = towerTopY - 0.10;
+          piece('bldg-tower-upper-header', rightChamferEndX - rightWingStartX, yEave - hdrBotY, hdrFrontZ - hdrBackZ,
+            (rightWingStartX + rightChamferEndX) * 0.5, (hdrBotY + yEave) * 0.5, (hdrFrontZ + hdrBackZ) * 0.5, creamMat);
+
+          // 타워 하부 화강석-화이트 경계 암회색 수평 몰딩(두겁)
+          const towerBeltGeo = new THREE.ExtrudeGeometry(towerPlan, { depth: 0.12, bevelEnabled: false });
           towerBeltGeo.rotateX(-Math.PI / 2);
           towerBeltGeo.translate(0, facadeTop - 0.04, 0);
           towerBeltGeo.computeVertexNormals();
-          const towerBelt = new THREE.Mesh(towerBeltGeo, lightGreyMat);
+          const towerBelt = new THREE.Mesh(towerBeltGeo, steelMat);
           towerBelt.name = 'bldg-stair-tower-belt';
           towerBelt.castShadow = towerBelt.receiveShadow = true;
           envGroup.add(towerBelt);
 
-          // 실사 00_02 확인: 타워 좌측/우측 모따기 수직 슬릿 파란 유리창
-          const slitBottom = facadeTop + 0.45, slitTop = towerTopY - 0.65;
-          const slitH = slitTop - slitBottom, slitCy = (slitBottom + slitTop) * 0.5;
-          // 좌측 수직 슬릿 유리 (커튼월 인접면)
-          piece('bldg-tower-slit-l', 0.05, slitH, 0.62, rightWingStartX - 0.02, slitCy, rightWingFrontZ - 0.48, upperGlass);
-          for (let ty = slitBottom; ty <= slitTop + 0.05; ty += 1.65) {
-            piece('bldg-tower-slit-l-tr', 0.08, 0.045, 0.66, rightWingStartX - 0.03, ty, rightWingFrontZ - 0.48, steelMat);
+          // 실사 image_76307f·754fc5 정합: 좌·우 모따기면 수직 슬릿 파란 유리창 (8단 분할)
+          const slitBottom = facadeTop + 0.12;
+          const slitTop = towerTopY - 0.55;
+          const slitH = slitTop - slitBottom;
+          const slitCy = (slitBottom + slitTop) * 0.5;
+          const slitRows = 8;
+
+          // 좌측 모따기면 수직 슬릿 유리
+          const lChDx = towerLeftChamferX - rightWingStartX;
+          const lChDz = rightWingFrontZ - towerLeftChamferZ;
+          const lChLen = Math.hypot(lChDx, lChDz);
+          const lChAng = Math.atan2(-lChDz, lChDx);
+          const lChMidX = (rightWingStartX + towerLeftChamferX) * 0.5;
+          const lChMidZ = (towerLeftChamferZ + rightWingFrontZ) * 0.5;
+          const lChNx = -lChDz / lChLen;
+          const lChNz = lChDx / lChLen;
+          const lChGlass = new THREE.Mesh(new THREE.BoxGeometry(lChLen * 0.72, slitH, 0.05), upperGlass);
+          lChGlass.name = 'bldg-tower-slit-l';
+          lChGlass.position.set(lChMidX + lChNx * 0.025, slitCy, lChMidZ + lChNz * 0.025);
+          lChGlass.rotation.y = lChAng;
+          lChGlass.castShadow = lChGlass.receiveShadow = true;
+          envGroup.add(lChGlass);
+          for (let ri = 0; ri <= slitRows; ri++) {
+            const ty = slitBottom + (slitH * ri) / slitRows;
+            const tr = new THREE.Mesh(new THREE.BoxGeometry(lChLen * 0.76, 0.042, 0.075), steelMat);
+            tr.name = 'bldg-tower-slit-l-tr';
+            tr.position.set(lChMidX + lChNx * 0.032, ty, lChMidZ + lChNz * 0.032);
+            tr.rotation.y = lChAng;
+            envGroup.add(tr);
           }
-          // 우측 모따기면 수직 슬릿 유리 (00_02 실사 & 01 투시도 핵심 포인트!)
-          const chGlass = new THREE.Mesh(new THREE.BoxGeometry(0.68, slitH, 0.05), upperGlass);
+
+          // 우측 모따기면 수직 슬릿 유리 (실사 image_76307f 핵심 디테일)
+          const chGlass = new THREE.Mesh(new THREE.BoxGeometry(0.66, slitH, 0.05), upperGlass);
           chGlass.name = 'bldg-tower-slit-r';
           chGlass.position.set(chamferMidX + chamferNx * 0.025, slitCy, chamferMidZ + chamferNz * 0.025);
           chGlass.rotation.y = chamferAngle;
           chGlass.castShadow = chGlass.receiveShadow = true;
           envGroup.add(chGlass);
-          for (let ty = slitBottom; ty <= slitTop + 0.05; ty += 1.65) {
-            const tr = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.045, 0.08), steelMat);
+          for (let ri = 0; ri <= slitRows; ri++) {
+            const ty = slitBottom + (slitH * ri) / slitRows;
+            const tr = new THREE.Mesh(new THREE.BoxGeometry(0.70, 0.042, 0.075), steelMat);
             tr.name = 'bldg-tower-slit-r-tr';
-            tr.position.set(chamferMidX + chamferNx * 0.035, ty, chamferMidZ + chamferNz * 0.035);
+            tr.position.set(chamferMidX + chamferNx * 0.032, ty, chamferMidZ + chamferNz * 0.032);
             tr.rotation.y = chamferAngle;
             envGroup.add(tr);
           }
 
-          // 타워 상단 적색 점토기와 편경사(모임) 지붕 + 흰색 처마 파시아
-          piece('bldg-tower-fascia', rightChamferEndX - rightWingStartX + 0.60, 0.18, (rightWingFrontZ - northWallZ) + 0.65,
-            (rightWingStartX + rightChamferEndX) * 0.5, towerTopY + 0.09, (rightWingFrontZ + northWallZ) * 0.5 + 0.15, roofTrimMat);
-          addSlopedRoofSlabX(
-            rightWingStartX - 0.25, rightChamferEndX + 0.35,
-            rightWingFrontZ + 0.42, towerTopY + 0.12,
-            northWallZ - 0.20, towerTopY + 1.15,
-            0.22, tileStaticMat, 'bldg-tower-roof'
-          );
+          // 타워 상단 편경사 적색 점토기와 지붕 + 백색 처마 파시아/반자 + 경사 정렬 입체 기와 골·박공기와 (현장 실사 1:1 정합)
+          const rX0 = rightWingStartX - 0.12;
+          const rX1 = rightChamferEndX + 0.12;
+          addSlopedRoofSlabX(rX0, rX1, roofZFront, towerTopY - 0.095, roofZBack, towerRoofBackY - 0.095, 0.095, roofTrimMat, 'bldg-tower-fascia');
+          piece('bldg-tower-eave-fascia', rX1 - rX0 + 0.01, 0.095, 0.04, (rX0 + rX1) * 0.5, towerTopY - 0.052, roofZFront + 0.005, roofTrimMat);
+          addSlopedRoofSlabX(rX0 - 0.02, rX1 + 0.02, roofZFront + 0.02, towerTopY, roofZBack, towerRoofBackY, 0.085, tileStaticMat, 'bldg-tower-roof');
+          // 3D 원통형 적색 점토기와 골(Ribs) + 전면 처마 막새 + 좌·우 박공기와(Verge) — 지붕 경사면(+trAng) 100% 평행 정합
+          {
+            const trDz = roofZFront - roofZBack;
+            const trDy = towerRoofBackY - towerTopY;
+            const trLen = Math.hypot(trDz, trDy);
+            const trAng = Math.atan2(trDy, trDz);
+            const trMidY = (towerTopY + towerRoofBackY) * 0.5;
+            const trMidZ = (roofZFront + roofZBack) * 0.5;
+            const normY = Math.cos(trAng);
+            const normZ = Math.sin(trAng);
+            const ribCount = Math.max(18, Math.round((rX1 - rX0) / 0.19));
+            const ribGeo = new THREE.CylinderGeometry(0.044, 0.044, trLen + 0.04, 10);
+            ribGeo.rotateX(Math.PI * 0.5 + trAng);
+            const ribMats = [];
+            const rDum = new THREE.Object3D();
+            for (let k = 0; k < ribCount; k++) {
+              const rx = THREE.MathUtils.lerp(rX0 + 0.045, rX1 - 0.045, k / (ribCount - 1));
+              rDum.position.set(rx, trMidY + 0.038 + 0.044 * normY, trMidZ + 0.044 * normZ);
+              rDum.updateMatrix();
+              ribMats.push(rDum.matrix.clone());
+            }
+            envGroup.add(bakeStaticInstances(ribGeo, ribMats, tileStaticMat, 'bldg-tower-roof-ribs', true, true));
+            // 좌·우 박공 경사 반원형 박공기와(Verge) 마감대 (지붕 경사와 동일하게 전면 하향·후면 상향 정렬)
+            const vergeCapGeo = new THREE.CylinderGeometry(0.056, 0.056, trLen + 0.06, 12);
+            vergeCapGeo.rotateX(Math.PI * 0.5 + trAng);
+            for (const vx of [rX0 - 0.025, rX1 + 0.025]) {
+              const vSkirt = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.105, trLen + 0.05), tileStaticMat);
+              vSkirt.name = 'bldg-tower-roof-verge';
+              vSkirt.position.set(vx, trMidY + 0.038 + 0.015 * normY, trMidZ + 0.015 * normZ);
+              vSkirt.rotation.x = trAng;
+              vSkirt.castShadow = vSkirt.receiveShadow = true;
+              envGroup.add(vSkirt);
+              const vCap = new THREE.Mesh(vergeCapGeo, tileStaticMat);
+              vCap.name = 'bldg-tower-roof-verge-cap';
+              vCap.position.set(vx, trMidY + 0.038 + 0.058 * normY, trMidZ + 0.058 * normZ);
+              vCap.castShadow = vCap.receiveShadow = true;
+              envGroup.add(vCap);
+            }
+            // 상단 백색 헤더 벽체 접합부 적색 후레싱/마감기와
+            piece('bldg-tower-roof-top-cap', rX1 - rX0 + 0.11, 0.085, 0.085, (rX0 + rX1) * 0.5, towerRoofBackY + 0.072, roofZBack + 0.04, tileStaticMat);
+          }
         }
 
         // ===================================================================
@@ -16102,7 +16309,7 @@ body.is-3d-moving #btnExpand4dHandle {
           // 서측 1층 부속동 적색 점토기와 편경사 지붕 (기존 right-far-eave-tile과 완벽 연결)
           piece('bldg-w1f-eave-trim', westW + 0.30, 0.14, 0.32, westCx + 0.12, annexEaveY, annexFrontZ + 0.14, roofTrimMat);
           addSlopedRoofSlabX(
-            rightFarEndX - 0.02, westEndX + 0.32,
+            rightChamferEndX - 0.02, westEndX + 0.32,
             annexFrontZ + 0.30, annexEaveY + 0.06,
             northWallZ + 0.05, annexEaveY + 1.38,
             0.18, tileStaticMat, 'bldg-w1f-annex-roof'
@@ -16118,13 +16325,18 @@ body.is-3d-moving #btnExpand4dHandle {
           piece('bldg-w-planter-coping', wPlanterW + 0.04, 0.085, leftPlanterWallT + 0.04, wPlanterCx, 0.42 + 0.042, wPlanterFrontZ - leftPlanterWallT / 2, copingBrickMat);
           piece('bldg-w-planter-bed', wPlanterW, 0.34, wPlanterFrontZ - annexFrontZ - leftPlanterWallT, wPlanterCx, 0.17, (wPlanterFrontZ + annexFrontZ - leftPlanterWallT) * 0.5, planterSoilMat);
 
-          // 서측 2~5층 북측 주벽체 (rightFarEndX -> westEndX)
-          piece('bldg-n-west-upper', westW, yEave - annexEaveY, 0.34, westCx, (annexEaveY + yEave) * 0.5, northWallZ + 0.04, creamMat);
+          // 서측 2~5층 북측 주벽체 (rightChamferEndX -> westEndX, 띠장 부유 방지 및 타워 우측벽 밀착)
+          const westUpperW = westEndX - rightChamferEndX;
+          const westUpperCx = (rightChamferEndX + westEndX) * 0.5;
+          piece('bldg-n-west-upper', westUpperW, yEave - annexEaveY, 0.34, westUpperCx, (annexEaveY + yEave) * 0.5, northWallZ + 0.04, creamMat);
+          const westBandW = westEndX - rightChamferEndX;
+          const westBandCx = (rightChamferEndX + westEndX) * 0.5;
           for (const bandY of [y2FTop - 0.15, y3FTop - 0.15, y4FTop - 0.15]) {
-            piece('bldg-n-west-band', westW, 0.42, 0.025, westCx, bandY, northOuterZ + 0.012, lightGreyMat);
+            piece('bldg-n-west-band', westBandW, 0.42, 0.025, westBandCx, bandY, northOuterZ + 0.012, midGreyMat);
           }
 
-          // 서측 2~5층 창호 (Grid 5~4 소형 계단창 + Grid 4~1 3개 베이, 3~4층 발코니 난간 반영)
+          // 서측 2~5층 창호 (Grid 5~4 소형 계단창 + Grid 4~1 3개 베이)
+          // 사진/입면도 기준으로 내측 베이에는 2~4층 3단 곡면 발코니가 연속된다.
           const westBayStarts = [rightFarEndX + 1.15, westEndX - 9.75, westEndX - 5.85, westEndX - 1.95];
           for (let f = 0; f < 4; f++) {
             const wy = floorWinYs[f];
@@ -16133,15 +16345,11 @@ body.is-3d-moving #btnExpand4dHandle {
             // Grid 4~1 3개 베이 창호
             for (let b = 1; b <= 3; b++) {
               const bx = westBayStarts[b];
-              const isBalcony = (b === 1 && (f === 1 || f === 2)); // 3F, 4F 내측 베이 발코니 (도면 03 정합)
+              const isBalcony = (b === 1 && f <= 2); // 2F~4F 내측 베이 3단 발코니 (사진·도면 03 정합)
               if (isBalcony) {
-                addTwinWindowZ(bx, wy + 0.06, northOuterZ, 1, 1.90, 1.75, 2, 'bldg-nw-bal-win');
-                // 발코니 난간대
-                piece('bldg-nw-bal-rail-top', 2.15, 0.05, 0.05, bx, wy - 0.25, northOuterZ + 0.18, steelMat);
-                piece('bldg-nw-bal-slab', 2.25, 0.14, 0.28, bx, wy - 0.95, northOuterZ + 0.14, lightGreyMat);
-                for (let k = -4; k <= 4; k++) {
-                  piece('bldg-nw-bal-bar', 0.025, 0.68, 0.025, bx + k * 0.24, wy - 0.60, northOuterZ + 0.18, steelMat);
-                }
+                // 실사 발코니는 평면 직사각형이 아니라 앞쪽이 둥근 반원형이며, 창호는 발코니 후면 출입문 비례로 맞춘다.
+                addTwinWindowZ(bx, wy + 0.08, northOuterZ + 0.035, 1, 1.84, 2.08, 2, 'bldg-nw-bal-door');
+                addPhotoBalcony('bldg-nw-bal-' + f, bx, wy - 0.94, northOuterZ, 2.55, 0.95, 0.92);
               } else {
                 addTwinWindowZ(bx, wy, northOuterZ, 1, 1.56, 1.34, 2, 'bldg-nw-win');
               }
@@ -16229,8 +16437,16 @@ body.is-3d-moving #btnExpand4dHandle {
           piece('bldg-core-coping-e', 0.16, 0.11, eastCopingDepth, eastEndX - 0.04, y1FTop + 0.055, (southMainZ - 0.12 + cornerFrontZ) * 0.5, steelMat);
           piece('bldg-core-coping-w', 0.16, 0.09, coreDepth + 0.50, westEndX + 0.04, y1FTop + 0.045, coreCz + 0.10, steelMat);
 
-          // 2~5층 화이트 스터코 본체 매스 (grid15X~westEndX 주동 + eastEndX~grid15X 후퇴 코너 분리 정합)
-          piece('bldg-core-upper-body', westEndX - grid15X, yEave - y1FTop, coreDepth, (grid15X + westEndX) * 0.5, (y1FTop + yEave) * 0.5, coreCz, creamMat);
+          // 2~5층 화이트 스터코 본체 매스 (중앙 주현관 커튼월 1.20m 깊은 매입 구간 정밀 분할 + 좌우 주동 원형 유지)
+          {
+            const cwBayLeftX = leftDoor;
+            const cwBayRightX = rightWingStartX + 0.04;
+            const cwCoreFrontZ = northOuterZ - 1.20 - 0.08;
+            const cwCoreDepth = cwCoreFrontZ - southMainZ;
+            piece('bldg-core-upper-body-e', cwBayLeftX - grid15X, yEave - y1FTop, coreDepth, (grid15X + cwBayLeftX) * 0.5, (y1FTop + yEave) * 0.5, coreCz, creamMat);
+            piece('bldg-core-upper-body-cw', cwBayRightX - cwBayLeftX, yEave - y1FTop, cwCoreDepth, (cwBayLeftX + cwBayRightX) * 0.5, (y1FTop + yEave) * 0.5, (southMainZ + cwCoreFrontZ) * 0.5, creamMat);
+            piece('bldg-core-upper-body-w', westEndX - cwBayRightX, yEave - y1FTop, coreDepth, (cwBayRightX + westEndX) * 0.5, (y1FTop + yEave) * 0.5, coreCz, creamMat);
+          }
           const cornerUpperDepth = cUpperFrontZ - southMainZ;
           piece('bldg-core-upper-body-corner', grid15X - eastEndX, yEave - y1FTop, cornerUpperDepth, (eastEndX + grid15X) * 0.5, (y1FTop + yEave) * 0.5, (southMainZ + cUpperFrontZ) * 0.5, creamMat);
 
@@ -16703,9 +16919,9 @@ body.is-3d-moving #btnExpand4dHandle {
           piece('bldg-sw-coping', swW + 0.16, 0.09, swD + 0.16, swCx, y1FTop + 0.045, swCz, steelMat);
           piece('bldg-sw-upper', swW, swEaveY - y1FTop, swD, swCx, (y1FTop + swEaveY) * 0.5, swCz, creamMat);
           for (const bandY of [y2FTop - 0.15, y3FTop - 0.15]) {
-            piece('bldg-sw-hband-s', swW, 0.40, 0.025, swCx, bandY, southWingZ - 0.015, lightGreyMat);
-            piece('bldg-sw-hband-w', 0.025, 0.40, swD, westEndX + 0.015, bandY, swCz, lightGreyMat);
-            piece('bldg-sw-hband-e', 0.025, 0.40, swD, swWingStartX - 0.015, bandY, swCz, lightGreyMat);
+            piece('bldg-sw-hband-s', swW, 0.40, 0.025, swCx, bandY, southWingZ - 0.015, midGreyMat);
+            piece('bldg-sw-hband-w', 0.025, 0.40, swD, westEndX + 0.015, bandY, swCz, midGreyMat);
+            piece('bldg-sw-hband-e', 0.025, 0.40, swD, swWingStartX - 0.015, bandY, swCz, midGreyMat);
           }
 
           // 남서측 4층동 남측 창호 (5개 베이 × 1~4층)
